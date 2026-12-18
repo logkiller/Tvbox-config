@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 完整克隆：浅克隆 force push 会被 Gitee 拒(shallow update not allowed)
 
       - uses: actions/setup-python@v5
         with:
