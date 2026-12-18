@@ -21,8 +21,8 @@ jobs:
       - name: 用清理结果覆盖分发文件
         run: cp output/config.json ./config.json
 
-      # 诊断：一次 Run 就能看清令牌是否有效、归属谁、仓库分支是什么
-      - name: 诊断 Gitee 凭据
+      # 纯本地检查：不调用 API、不解析 JSON，绝不会因 API 抖动失败
+      - name: 检查配置
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
@@ -30,46 +30,20 @@ jobs:
           echo "TOKEN 已配: $([ -n "$GITEE_TOKEN" ] && echo YES || echo NO)"
           echo "REPO  已配: $([ -n "$GITEE_REPO" ]  && echo YES || echo NO)"
           echo "REPO  值  : $GITEE_REPO"
-          if [ -n "$GITEE_TOKEN" ]; then
-            echo "--- 令牌归属 ---"
-            curl -s -H "Authorization: token $GITEE_TOKEN" https://gitee.com/api/v5/user \
-              | python3 -c "import sys,json; d=json.load(sys.stdin); print('login:', d.get('login'), '| name:', d.get('name'))"
-            echo "--- 仓库信息 ---"
-            curl -s -H "Authorization: token $GITEE_TOKEN" "https://gitee.com/api/v5/repos/$GITEE_REPO" \
-              | python3 -c "import sys,json; d=json.load(sys.stdin); print('default_branch:', d.get('default_branch'), '| owner:', (d.get('owner') or {}).get('login'), '| msg:', d.get('message'))"
-          fi
-
-      # 校验必需配置，缺项立即明确报错
-      - name: 校验必需配置
-        env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          GITEE_REPO: ${{ secrets.GITEE_REPO }}
-        run: |
-          [ -n "$GITEE_TOKEN" ] || { echo "缺少 Secret: GITEE_TOKEN（Gitee 私人令牌，勾选 projects 权限）"; exit 1; }
+          [ -n "$GITEE_TOKEN" ] || { echo "缺少 Secret: GITEE_TOKEN（Gitee 私人令牌，勾 projects 权限）"; exit 1; }
           [ -n "$GITEE_REPO" ]  || { echo "缺少 Secret: GITEE_REPO（格式 用户名/仓库名，如 dewee/config）"; exit 1; }
-          echo "配置齐全，推送目标: gitee.com/$GITEE_REPO"
 
-      # 推送到 Gitee：令牌当密码用，用户名必须=令牌归属账号（从 /user 查询），
-      # 不能用仓库主人（仓库路径里的 dewee），否则 Gitee 认证失败 exit 128。
-      # 分支自动取 Gitee 仓库默认分支（该仓库为 master），避免推到不存在的 main。
+      # 推送到 Gitee
+      # 关键：Gitee 私人令牌做 HTTP push 时，URL 用户名必须 = 令牌归属账号（logkiller），
+      #       令牌当密码。不能用仓库主人 dewee（会 401/128）。
+      # 仓库 dewee/config，默认分支 master。
       - name: 推送到 Gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
-          GITEE_USER: ${{ secrets.GITEE_USER }}
         run: |
-          # 1) 令牌归属账号：优先用 /user 接口查，查不到再用 GITEE_USER，最后退回仓库主人
-          TOKEN_USER=$(curl -s -H "Authorization: token $GITEE_TOKEN" https://gitee.com/api/v5/user \
-            | python3 -c "import sys,json; print(json.load(sys.stdin).get('login',''))" 2>/dev/null)
-          USER="${TOKEN_USER:-${GITEE_USER:-${GITEE_REPO%%/*}}}"
-          # 2) 默认分支
-          BRANCH=$(curl -s -H "Authorization: token $GITEE_TOKEN" \
-            "https://gitee.com/api/v5/repos/$GITEE_REPO" \
-            | python3 -c "import sys,json; print(json.load(sys.stdin).get('default_branch','master'))" 2>/dev/null || echo master)
-          [ -n "$BRANCH" ] || BRANCH=master
-          echo "令牌归属=$TOKEN_USER | 认证用户名=$USER | 仓库=$GITEE_REPO | 分支=$BRANCH"
           git config user.name "tvbox-bot"
           git config user.email "bot@example.com"
           git add config.json
           git commit -m "auto update $(date +'%F %H:%M')" || echo "no change"
-          git push "https://${USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git" "HEAD:${BRANCH}" --force
+          git push "https://logkiller:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git" "HEAD:master" --force
