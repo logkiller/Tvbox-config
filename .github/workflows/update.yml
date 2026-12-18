@@ -34,16 +34,21 @@ jobs:
           [ -n "$GITEE_REPO" ]  || { echo "缺少 Secret: GITEE_REPO（格式 用户名/仓库名，如 dewee/config）"; exit 1; }
 
       # 推送到 Gitee
-      # 关键：Gitee 私人令牌做 HTTP push 时，URL 用户名必须 = 令牌归属账号（logkiller），
-      #       令牌当密码。不能用仓库主人 dewee（会 401/128）。
-      # 仓库 dewee/config，默认分支 master。
+      # 关键：Gitee 私人令牌做 HTTP push 时，URL 用户名必须 = 令牌真实归属账号(API /user 的 login)。
+      # 写错用户名会得到 "The token username invalid" 403 —— 之前用 logkiller 就是这个错。
+      # 这里在运行时探测令牌归属：curl 存文件 + 纯 shell 解析(不用 python，绝不会 JSON 崩)，
+      # 探测不到则回退到仓库主人(dewee)。
       - name: 推送到 Gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
         run: |
+          curl -s -H "Authorization: token $GITEE_TOKEN" https://gitee.com/api/v5/user -o /tmp/gitee_user.json || true
+          TOKEN_USER=$(grep -o '"login"[[:space:]]*:[[:space:]]*"[^"]*"' /tmp/gitee_user.json 2>/dev/null | head -n1 | cut -d'"' -f4)
+          USER="${TOKEN_USER:-dewee}"
+          echo "令牌归属=$TOKEN_USER | 认证用户名=$USER | 仓库=$GITEE_REPO"
           git config user.name "tvbox-bot"
           git config user.email "bot@example.com"
           git add config.json
           git commit -m "auto update $(date +'%F %H:%M')" || echo "no change"
-          git push "https://logkiller:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git" "HEAD:master" --force
+          git push "https://${USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git" "HEAD:master" --force
