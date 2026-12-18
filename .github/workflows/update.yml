@@ -33,12 +33,10 @@ jobs:
           if [ -n "$GITEE_TOKEN" ]; then
             echo "--- 令牌归属 ---"
             curl -s -H "Authorization: token $GITEE_TOKEN" https://gitee.com/api/v5/user \
-              | python3 -c "import sys,json; d=json.load(sys.stdin); print('login:', d.get('login'), '| name:', d.get('name'))" \
-              || echo "令牌无效或网络错误"
-            echo "--- 仓库默认分支 ---"
+              | python3 -c "import sys,json; d=json.load(sys.stdin); print('login:', d.get('login'), '| name:', d.get('name'))"
+            echo "--- 仓库信息 ---"
             curl -s -H "Authorization: token $GITEE_TOKEN" "https://gitee.com/api/v5/repos/$GITEE_REPO" \
-              | python3 -c "import sys,json; d=json.load(sys.stdin); print('default_branch:', d.get('default_branch'), '| full_name:', d.get('full_name'))" \
-              || echo "仓库查询失败（检查 GITEE_REPO 格式：用户名/仓库名）"
+              | python3 -c "import sys,json; d=json.load(sys.stdin); print('default_branch:', d.get('default_branch'), '| owner:', (d.get('owner') or {}).get('login'), '| msg:', d.get('message'))"
           fi
 
       # 校验必需配置，缺项立即明确报错
@@ -51,19 +49,25 @@ jobs:
           [ -n "$GITEE_REPO" ]  || { echo "缺少 Secret: GITEE_REPO（格式 用户名/仓库名，如 dewee/config）"; exit 1; }
           echo "配置齐全，推送目标: gitee.com/$GITEE_REPO"
 
-      # 推送到 Gitee：令牌当密码用，用户名从 GITEE_REPO 提取（去掉 GITEE_USER 依赖）
-      # 分支自动取 Gitee 仓库默认分支（该仓库为 master），避免推到不存在的 main
+      # 推送到 Gitee：令牌当密码用，用户名必须=令牌归属账号（从 /user 查询），
+      # 不能用仓库主人（仓库路径里的 dewee），否则 Gitee 认证失败 exit 128。
+      # 分支自动取 Gitee 仓库默认分支（该仓库为 master），避免推到不存在的 main。
       - name: 推送到 Gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
+          GITEE_USER: ${{ secrets.GITEE_USER }}
         run: |
-          USER="${GITEE_REPO%%/*}"                 # dewee/config -> dewee
+          # 1) 令牌归属账号：优先用 /user 接口查，查不到再用 GITEE_USER，最后退回仓库主人
+          TOKEN_USER=$(curl -s -H "Authorization: token $GITEE_TOKEN" https://gitee.com/api/v5/user \
+            | python3 -c "import sys,json; print(json.load(sys.stdin).get('login',''))" 2>/dev/null)
+          USER="${TOKEN_USER:-${GITEE_USER:-${GITEE_REPO%%/*}}}"
+          # 2) 默认分支
           BRANCH=$(curl -s -H "Authorization: token $GITEE_TOKEN" \
             "https://gitee.com/api/v5/repos/$GITEE_REPO" \
             | python3 -c "import sys,json; print(json.load(sys.stdin).get('default_branch','master'))" 2>/dev/null || echo master)
           [ -n "$BRANCH" ] || BRANCH=master
-          echo "推送: $USER @ gitee.com/$GITEE_REPO -> $BRANCH"
+          echo "令牌归属=$TOKEN_USER | 认证用户名=$USER | 仓库=$GITEE_REPO | 分支=$BRANCH"
           git config user.name "tvbox-bot"
           git config user.email "bot@example.com"
           git add config.json
